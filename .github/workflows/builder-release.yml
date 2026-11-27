@@ -20,6 +20,7 @@ on:
       - "ps5/art/**"
       - "ps5/tools/customize_art.py"
       - "ps5/builder/**"
+      - "ps5/deps/**"
       - ".github/workflows/builder-release.yml"
   workflow_dispatch:
     inputs:
