@@ -72,6 +72,20 @@ Without a window: %(start)s --cli --game <file> --out <folder> --model base|pro
 """
 
 
+def art_files(a):
+    """the title art folder (--art: icon0.png, pic0.dds, pic1.dds, param.json, made by ps5/tools/customize_art.py), or None"""
+    art = getattr(a, "art", None)
+    if art and os.path.isfile(os.path.join(art, "icon0.png")):
+        return art
+    return None
+
+
+def icon_png(a):
+    """the picture of the window, the AppImage and the .app: the title art's icon where there is one, else the kit's stock one"""
+    art = art_files(a)
+    return os.path.join(art, "icon0.png") if art else os.path.join(ROOT, "ps5", "sce_sys", "icon0.png")
+
+
 def say(text):
     print("package: " + text, flush=True)
 
@@ -263,7 +277,10 @@ def stage(system, a):
     os.makedirs(os.path.join(top, "app"))
     for f in ("app.py", "pipeline.py", "shader_lists.py"):
         shutil.copy2(os.path.join(HERE, f), os.path.join(top, "app", f))
-    shutil.copy2(os.path.join(ROOT, "ps5", "sce_sys", "icon0.png"), os.path.join(top, "app", "longshot.png"))
+    shutil.copy2(icon_png(a), os.path.join(top, "app", "longshot.png"))
+    if art_files(a):   # (what the builder puts in every title folder it makes: pipeline.py's DEFAULT_ART)
+        shutil.copytree(art_files(a), os.path.join(top, "app", "art"))
+        say("title art: " + art_files(a))
     shutil.copytree(a.kit, os.path.join(top, "kit"))
     native_parts(system, vulkan, a.cache, top, os.path.join(top, "kit"))
     shutil.copy2(os.path.join(ROOT, "LICENSE"), os.path.join(top, "LICENSE"))
@@ -282,7 +299,7 @@ def stage(system, a):
         contents = os.path.dirname(top)
         res_dir = os.path.join(contents, "Resources")
         os.makedirs(res_dir, exist_ok=True)
-        src_png = os.path.join(ROOT, "ps5", "sce_sys", "icon0.png")
+        src_png = icon_png(a)
         shutil.copy2(src_png, os.path.join(res_dir, "longshot.png"))
         iconset = os.path.join(a.cache, "longshot.iconset")
         shutil.rmtree(iconset, ignore_errors=True)
@@ -310,7 +327,7 @@ def appimage(top, ver, a):
     with open(os.path.join(appdir, "ps5-longshot-plus-builder.desktop"), "w") as f:
         f.write("[Desktop Entry]\nType=Application\nName=PS5 Longshot Plus Builder (Linux x64)\nComment=Builds the PS5 title folder of PS5 Longshot Plus from "
                 "your own copy of the game\nExec=ps5-longshot-plus-builder\nIcon=ps5-longshot-plus-builder\nCategories=Game;Utility;\nTerminal=false\n")
-    shutil.copy2(os.path.join(ROOT, "ps5", "sce_sys", "icon0.png"), os.path.join(appdir, "ps5-longshot-plus-builder.png"))
+    shutil.copy2(icon_png(a), os.path.join(appdir, "ps5-longshot-plus-builder.png"))
     shutil.copy2(os.path.join(appdir, "ps5-longshot-plus-builder.png"), os.path.join(appdir, ".DirIcon"))
     tool = fetch("appimagetool", a.cache)
     os.chmod(tool, 0o755)
@@ -325,10 +342,12 @@ def main():
     ap.add_argument("--system", required=True, choices=sorted(LLVM_KEEP))
     ap.add_argument("--kit", default=os.path.join(ROOT, "dist", "kit"))
     ap.add_argument("--out", default=os.path.join(ROOT, "dist", "builder"))
+    ap.add_argument("--art", default=os.path.join(ROOT, "dist", "art"),
+                    help="the title art folder the builder makes every title with (ps5/tools/customize_art.py --out; none there: the kit's own art)")
     ap.add_argument("--cache", default=os.path.join(ROOT, ".local", "builder-downloads"))
     ap.add_argument("--folder-only", action="store_true", help="stop at the folder (dist/builder/<system>/PS5LongshotPlusBuilder)")
     a = ap.parse_args()
-    a.out, a.cache, a.kit = (os.path.abspath(p) for p in (a.out, a.cache, a.kit))
+    a.out, a.cache, a.kit, a.art = (os.path.abspath(p) for p in (a.out, a.cache, a.kit, a.art))
     if not os.path.exists(os.path.join(a.kit, "kit.json")):
         sys.exit("package: no kit at %s (ps5/builder/build_kit.sh)" % a.kit)
     top, ver = stage(a.system, a)

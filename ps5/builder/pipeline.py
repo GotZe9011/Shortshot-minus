@@ -514,6 +514,12 @@ def link(kit, info, work, objects, lld, nm):
     return elf
 
 
+# (the title art the package carries: app/art, made at packaging by ps5/tools/customize_art.py from ps5/art; --art names another
+# folder, --no-art takes the kit's own)
+DEFAULT_ART = os.path.join(os.path.dirname(os.path.abspath(__file__)), "art")
+ART_FILES = ("icon0.png", "pic0.dds", "pic1.dds", "param.json")
+
+
 def title(kit, info, work, elf, native, out, model, art=None):
     step(5)
     app = os.path.join(out, info["title_id"])
@@ -531,10 +537,10 @@ def title(kit, info, work, elf, native, out, model, art=None):
     run([native, "self", "--inspect", "--file", os.path.join(app, "eboot.bin")], what="the check of eboot.bin")
     shutil.copytree(os.path.join(kit, "title"), app, dirs_exist_ok=True)
     if art:   # (--art: a folder made by ps5/tools/customize_art.py; its files replace the stock ones in sce_sys)
-        for n in ("icon0.png", "pic0.dds", "pic1.dds", "param.json"):
+        for n in ART_FILES:
             if os.path.isfile(os.path.join(art, n)):
                 shutil.copy2(os.path.join(art, n), os.path.join(app, "sce_sys", n))
-        say("art: %s (%s)" % (art, ", ".join(n for n in ("icon0.png", "pic0.dds", "pic1.dds", "param.json") if os.path.isfile(os.path.join(art, n)))))
+        say("art: %s (%s)" % (art, ", ".join(n for n in ART_FILES if os.path.isfile(os.path.join(art, n)))))
     shutil.copy2(os.path.join(work, "lift", "sa", "image", "image.bin"), os.path.join(app, "image.bin"))
     # ---- the console's profile ----
     profile = MODELS[model]
@@ -573,6 +579,12 @@ def check(a):
     if "ps5-native-tool" not in r.stdout + r.stderr:
         raise Stop("%s does not run: %s" % (native, (r.stdout + r.stderr)[-300:]))
     say("ps5-native-tool: runs")
+    art = getattr(a, "art", None) or (DEFAULT_ART if os.path.isdir(DEFAULT_ART) else None)
+    if art:
+        gone = [n for n in ART_FILES[:3] if not os.path.isfile(os.path.join(art, n))]
+        if gone:
+            raise Stop("the title art at %s lacks %s" % (art, ", ".join(gone)))
+        say("title art: %s (icon0.png, pic0.dds, pic1.dds)" % art)
     src, env = python_env(kit, a.work or ".")
     code = ("import sys, os; k = sys.argv[1]; sys.path[:0] = [os.path.join(k, 'nx2'), os.path.join(k, 'third_party', 'a64-kit', 'lift'), "
             "os.path.join(k, 'third_party', 'a64-kit', 'tools')]\n"
@@ -661,6 +673,7 @@ def main():
                     help="the console the folder is for: base (PS5 and PS5 Slim) or pro (PS5 Pro)")
     ap.add_argument("--art", help="a folder with icon0.png, pic0.dds, pic1.dds and/or param.json (ps5/tools/customize_art.py makes it): "
                     "they replace the title's own icon, backgrounds and name")
+    ap.add_argument("--no-art", action="store_true", help="the title's own icon, backgrounds and name, even where this package carries its own art")
     ap.add_argument("--kit")
     ap.add_argument("--tools")
     ap.add_argument("--work", help="the build's own files (default: <out>/longshot-ps5-work); kept, so a second build is short")
@@ -674,6 +687,8 @@ def main():
         ap.error("--game, --out and --model are needed (or --check)")
     if a.art and not os.path.isdir(a.art):
         ap.error("--art: %s is not a folder" % a.art)
+    if not a.art and not a.no_art and os.path.isdir(DEFAULT_ART):
+        a.art = DEFAULT_ART
     if a.memory and a.memory < MIN_MEMORY_GB:
         ap.error("--memory: %.0f GB at the least" % MIN_MEMORY_GB)
     try:

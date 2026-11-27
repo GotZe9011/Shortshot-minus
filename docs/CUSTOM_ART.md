@@ -66,3 +66,9 @@ Checked here by decoding the output with Pillow: 47 dB PSNR on a gradient with h
 background; the header is byte-identical to the stock `pic1.dds`. A hard one-pixel line can show colour fringes.
 For the best quality, encode with a real compressor (texconv, Compressonator) and pass the files to `--art`
 by their names (`pic0.dds`, `pic1.dds`).
+
+## Art built into the builder (Shortshot-minus)
+
+In this fork the art lives in `ps5/art/` (see its README). The *Builder release* workflow makes the console's files from it
+(`customize_art.py --out dist/art`), `package.py` carries them in the builder as `app/art`, and `pipeline.py` uses that folder
+when `--art` is not given (`--no-art` skips it). Nothing has to be typed by the player.

@@ -13,6 +13,14 @@ name: Builder release
 on:
   release:
     types: [published]
+  # (a change to the title art, the builder or this file makes the packages: kept as the run's artifacts, not published)
+  push:
+    branches: [main]
+    paths:
+      - "ps5/art/**"
+      - "ps5/tools/customize_art.py"
+      - "ps5/builder/**"
+      - ".github/workflows/builder-release.yml"
   workflow_dispatch:
     inputs:
       version:
@@ -28,9 +36,32 @@ concurrency:
   cancel-in-progress: false
 
 env:
-  BUILDER_VERSION: ${{ github.event.release.tag_name || inputs.version }}
+  BUILDER_VERSION: ${{ github.event.release.tag_name || inputs.version || 'dev' }}
 
 jobs:
+  art:
+    name: The title art (icon, backgrounds, name)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: What the art tool needs
+        run: python3 -m pip install --disable-pip-version-check numpy==2.5.4 pillow==13.0.0
+      - name: Make the art from ps5/art
+        run: >
+          python3 -I ps5/tools/customize_art.py
+          --image ps5/art/background.png --icon ps5/art/icon.png
+          --title "The Legend of Zelda: Ocarina of Time" --out dist/art
+      - run: ls -l dist/art
+      - uses: actions/upload-artifact@v5
+        with:
+          name: title-art
+          path: dist/art
+          retention-days: 3
+
   kit:
     name: The kit (no game)
     runs-on: ubuntu-24.04
@@ -71,7 +102,7 @@ jobs:
 
   package-linux-x64:
     name: The Linux AppImage (Linux x64)
-    needs: kit
+    needs: [kit, art]
     runs-on: ubuntu-22.04
     timeout-minutes: 60
     steps:
@@ -83,6 +114,10 @@ jobs:
           name: kit
       - name: Unpack the kit
         run: mkdir -p dist && tar -C dist -xf kit.tar && rm kit.tar
+      - uses: actions/download-artifact@v5
+        with:
+          name: title-art
+          path: dist/art
       - name: What the packaging needs
         run: sudo apt-get update && sudo apt-get install -y --no-install-recommends g++ libxcb-cursor0 xz-utils
       - name: Build Linux x64 AppImage
@@ -97,7 +132,7 @@ jobs:
 
   package-windows-x64:
     name: The Windows Portable Folder (Windows x64)
-    needs: kit
+    needs: [kit, art]
     runs-on: ubuntu-22.04
     timeout-minutes: 60
     steps:
@@ -109,8 +144,12 @@ jobs:
           name: kit
       - name: Unpack the kit
         run: mkdir -p dist && tar -C dist -xf kit.tar && rm kit.tar
+      - uses: actions/download-artifact@v5
+        with:
+          name: title-art
+          path: dist/art
       - name: What the packaging needs
-        run: sudo apt-get update && sudo-get install -y --no-install-recommends g++ xz-utils || sudo apt-get install -y --no-install-recommends g++ xz-utils
+        run: sudo apt-get update && sudo apt-get install -y --no-install-recommends g++ xz-utils
       - name: Build Windows x64 ZIP
         run: python3 -I ps5/builder/package.py --system windows-x64
       - uses: actions/upload-artifact@v5
@@ -123,7 +162,7 @@ jobs:
 
   package-macos-x64:
     name: The macOS Intel App Bundle (macOS x64)
-    needs: kit
+    needs: [kit, art]
     runs-on: macos-15-intel
     timeout-minutes: 60
     steps:
@@ -135,6 +174,10 @@ jobs:
           name: kit
       - name: Unpack the kit
         run: mkdir -p dist && tar -C dist -xf kit.tar && rm kit.tar
+      - uses: actions/download-artifact@v5
+        with:
+          name: title-art
+          path: dist/art
       - name: Build & Verify macOS Intel (x64)
         run: |
           python3 -I ps5/builder/package.py --system macos-x64
@@ -153,7 +196,7 @@ jobs:
 
   package-macos-arm64:
     name: The macOS Apple Silicon App Bundle (macOS arm64)
-    needs: kit
+    needs: [kit, art]
     runs-on: macos-15-intel
     continue-on-error: true
     timeout-minutes: 60
@@ -166,6 +209,10 @@ jobs:
           name: kit
       - name: Unpack the kit
         run: mkdir -p dist && tar -C dist -xf kit.tar && rm kit.tar
+      - uses: actions/download-artifact@v5
+        with:
+          name: title-art
+          path: dist/art
       - name: Build & Verify macOS Apple Silicon (arm64)
         run: |
           python3 -I ps5/builder/package.py --system macos-arm64
