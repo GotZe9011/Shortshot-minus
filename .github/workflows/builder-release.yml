@@ -13,17 +13,10 @@ name: Builder release
 on:
   release:
     types: [published]
-  # (a change to the title art, the builder or this file makes the packages: kept as the run's artifacts, not published)
-  # (a tag v* or ps5-v* makes the release itself, with the packages attached)
+  # (a push to main makes the packages, kept as the run's artifacts; a push to the branch "release" also makes the release v0.1.<run number>
+  # and attaches them: git push origin main:release)
   push:
-    tags: ["v*", "ps5-v*"]
-    branches: [main]
-    paths:
-      - "ps5/art/**"
-      - "ps5/tools/customize_art.py"
-      - "ps5/builder/**"
-      - "ps5/deps/**"
-      - ".github/workflows/builder-release.yml"
+    branches: [main, release]
   workflow_dispatch:
     inputs:
       version:
@@ -39,7 +32,7 @@ concurrency:
   cancel-in-progress: false
 
 env:
-  BUILDER_VERSION: ${{ github.event.release.tag_name || (startsWith(github.ref, 'refs/tags/') && github.ref_name) || inputs.version || 'dev' }}
+  BUILDER_VERSION: ${{ github.event.release.tag_name || (github.ref == 'refs/heads/release' && format('v0.1.{0}', github.run_number)) || inputs.version || 'dev' }}
 
 jobs:
   art:
@@ -235,7 +228,7 @@ jobs:
 
   publish:
     name: Attach them to the release
-    if: always() && (github.event_name == 'release' || startsWith(github.ref, 'refs/tags/')) && needs.package-linux-x64.result == 'success' && needs.package-windows-x64.result == 'success' && needs.package-macos-x64.result == 'success'
+    if: always() && (github.event_name == 'release' || github.ref == 'refs/heads/release') && needs.package-linux-x64.result == 'success' && needs.package-windows-x64.result == 'success' && needs.package-macos-x64.result == 'success'
     needs: [package-linux-x64, package-windows-x64, package-macos-x64, package-macos-arm64]
     runs-on: ubuntu-24.04
     permissions:
@@ -248,7 +241,7 @@ jobs:
       - name: Upload
         env:
           GH_TOKEN: ${{ github.token }}
-          TAG: ${{ github.event.release.tag_name || github.ref_name }}
+          TAG: ${{ github.event.release.tag_name || format('v0.1.{0}', github.run_number) }}
         run: |
           gh release view "$TAG" --repo "$GITHUB_REPOSITORY" > /dev/null 2>&1 || gh release create "$TAG" --repo "$GITHUB_REPOSITORY" \
             --title "Shortshot-minus Builder $TAG" \
