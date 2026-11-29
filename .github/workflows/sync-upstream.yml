@@ -1,29 +1,73 @@
-name: Sync Upstream heydemoura (Solo manual a main)
+# Brings the changes of the original project (groovy2312/PS5_Longshot_Plus) into this fork, without touching the fork's own work
+# (ps5/art, customize_art.py, the builder's art hooks, this workflow's siblings). Manual: Actions > Sync upstream > Run workflow.
+#
+# This fork was imported as one commit, so Git has no common history with the original. The first run links them once: it records
+# the original's commit BASE (the one this fork was made from) as an ancestor, keeping the fork's files as they are. From then on a
+# merge only brings what the original changed since, and only conflicts where the fork changed the same lines.
+#
+# The result goes to the branch "sync/upstream" (and a pull request when GitHub lets the workflow open one): look at it, then merge it
+# into main. A conflict stops the run and lists the files: see docs/SYNC_UPSTREAM.md to solve it on your own PC.
+name: Sync upstream
 
 on:
   workflow_dispatch:
+    inputs:
+      branch:
+        description: The original's branch to take
+        default: LongShot-Plus-Stable
+        required: true
 
 permissions:
   contents: write
+  pull-requests: write
+
+env:
+  UPSTREAM: https://github.com/groovy2312/PS5_Longshot_Plus.git
+  BASE: bf8265747297ae1381ef5264037fdc0d6f4e0c21   # the original's commit this fork was made from (v0.3.5-plus)
 
 jobs:
   sync:
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     steps:
-      - name: Checkout main
-        uses: actions/checkout@v5
+      - uses: actions/checkout@v5
         with:
           ref: main
           fetch-depth: 0
-
-      - name: Configure Git
+      - name: Git identity
         run: |
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-
-      - name: Fetch and fast-forward main with upstream
+      - name: Fetch the original
         run: |
-          git remote add upstream https://github.com/heydemoura/PS5_Longshot.git
-          git fetch upstream main
-          git merge --ff-only upstream/main
-          git push origin main
+          git remote add upstream "$UPSTREAM"
+          git fetch upstream "${{ inputs.branch }}"
+          git cat-file -e "$BASE^{commit}" 2>/dev/null || git fetch upstream "$BASE" || { echo "::error::the original no longer has commit $BASE"; exit 1; }
+      - name: Start the sync branch from main
+        run: git checkout -B sync/upstream main
+      - name: Link the histories (first time only)
+        run: |
+          if git merge-base --is-ancestor "$BASE" HEAD; then
+            echo "already linked"
+          else
+            git merge -s ours --allow-unrelated-histories --no-edit -m "Link history with groovy2312/PS5_Longshot_Plus at ${BASE:0:7} (files unchanged)" "$BASE"
+          fi
+      - name: Merge the original's changes
+        run: |
+          if git merge-base --is-ancestor "upstream/${{ inputs.branch }}" HEAD; then
+            echo "Nothing new in the original."; echo "NEWS=no" >> "$GITHUB_ENV"; exit 0
+          fi
+          if ! git merge --no-edit -m "Merge upstream ${{ inputs.branch }}" "upstream/${{ inputs.branch }}"; then
+            echo "::error::Conflicts in these files (solve them on your PC, docs/SYNC_UPSTREAM.md):"
+            git diff --name-only --diff-filter=U
+            exit 1
+          fi
+          echo "NEWS=yes" >> "$GITHUB_ENV"
+      - name: Push the sync branch and open the pull request
+        if: env.NEWS != 'no'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          git push --force origin sync/upstream
+          gh pr create --base main --head sync/upstream --title "Sync with the original (${{ inputs.branch }})" \
+            --body "Changes of groovy2312/PS5_Longshot_Plus merged into this fork. Check them and merge." \
+            || echo "The branch sync/upstream is pushed; open the pull request from the Pull requests tab (or merge it into main)."
