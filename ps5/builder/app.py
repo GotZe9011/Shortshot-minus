@@ -298,6 +298,37 @@ class Window(QWidget):
         mem_cores.addWidget(self.memory, 1)
         mem_cores.addWidget(self.jobs)
         grid.addLayout(mem_cores, 2, 3, 1, 2)
+
+        self.title_name = QLineEdit(self.settings.value("title_name", ""))
+        self.title_name.setPlaceholderText("Name on the PS5 home screen (empty: the built-in art's name)")
+        self.from_game = QCheckBox("Use the game's own icon and name (read from the .nup)")
+        self.from_game.setChecked(str(self.settings.value("from_game", "false")) == "true")
+        self.icon = QLineEdit(self.settings.value("icon", ""))
+        self.icon.setPlaceholderText("Icon picture (png/jpg, any size; empty: the built-in one)")
+        self.icon_pick = QPushButton("Choose…")
+        self.icon_pick.setFixedWidth(105)
+        self.icon_pick.clicked.connect(lambda: self.pick_image(self.icon, "Icon picture"))
+        self.background = QLineEdit(self.settings.value("background", ""))
+        self.background.setPlaceholderText("Background picture (png/jpg, 16:9 is best; empty: the built-in one)")
+        self.background_pick = QPushButton("Choose…")
+        self.background_pick.setFixedWidth(105)
+        self.background_pick.clicked.connect(lambda: self.pick_image(self.background, "Background picture"))
+        self.dev = QComboBox()
+        self.dev.addItem("Off", "off")
+        self.dev.addItem("Measure: fps, slow frames, memory (light)", "measure")
+        self.dev.addItem("Full: also CPU/GPU profiles (slower)", "full")
+        self.dev.setCurrentIndex(max(0, self.dev.findData(self.settings.value("dev", "off"))))
+        grid.addWidget(lbl("Title name"), 3, 0)
+        grid.addWidget(self.title_name, 3, 1, 1, 3)
+        grid.addWidget(self.from_game, 3, 4)
+        grid.addWidget(lbl("Icon"), 4, 0)
+        grid.addWidget(self.icon, 4, 1, 1, 3)
+        grid.addWidget(self.icon_pick, 4, 4)
+        grid.addWidget(lbl("Background"), 5, 0)
+        grid.addWidget(self.background, 5, 1, 1, 3)
+        grid.addWidget(self.background_pick, 5, 4)
+        grid.addWidget(lbl("Developer mode"), 6, 0)
+        grid.addWidget(self.dev, 6, 1, 1, 3)
         grid.setColumnStretch(1, 2)
         grid.setColumnStretch(3, 2)
 
@@ -416,8 +447,15 @@ class Window(QWidget):
         if path:
             self.out.setText(path)
 
+    def pick_image(self, field, caption):
+        start = os.path.dirname(field.text()) or os.path.expanduser("~")
+        path, _ = QFileDialog.getOpenFileName(self, caption, start, "Pictures (*.png *.jpg *.jpeg *.webp *.bmp);;All files (*)")
+        if path:
+            field.setText(path)
+
     def busy(self, on):
-        for w in (self.game, self.game_pick, self.out, self.out_pick, self.jobs, self.memory, self.model):
+        for w in (self.game, self.game_pick, self.out, self.out_pick, self.jobs, self.memory, self.model, self.title_name, self.from_game,
+                  self.icon, self.icon_pick, self.background, self.background_pick, self.dev):
             w.setEnabled(not on)
         self.go.setText("Stop Build" if on else "Build Title")
         self.go.setObjectName("StopBtn" if on else "PrimaryBtn")
@@ -442,7 +480,13 @@ class Window(QWidget):
         if not model:
             QMessageBox.warning(self, "No console", "Choose your console: PS5 / PS5 Slim, or PS5 Pro.")
             return
-        for k, v in (("game", game), ("out", out), ("jobs", self.jobs.value()), ("memory", self.memory.currentData()), ("model", model)):
+        for name, field in (("icon", self.icon), ("background", self.background)):
+            if field.text().strip() and not os.path.exists(field.text().strip()):
+                QMessageBox.warning(self, "Picture not found", "The %s picture does not exist: %s" % (name, field.text().strip()))
+                return
+        for k, v in (("game", game), ("out", out), ("jobs", self.jobs.value()), ("memory", self.memory.currentData()), ("model", model),
+                     ("title_name", self.title_name.text()), ("from_game", "true" if self.from_game.isChecked() else "false"),
+                     ("icon", self.icon.text()), ("background", self.background.text()), ("dev", self.dev.currentData())):
             self.settings.setValue(k, v)
         os.makedirs(out, exist_ok=True)
         self.log.clear()
@@ -460,6 +504,16 @@ class Window(QWidget):
             args += ["--jobs", str(self.jobs.value())]
         if self.memory.currentData():
             args += ["--memory", str(self.memory.currentData())]
+        if self.title_name.text().strip():
+            args += ["--title-name", self.title_name.text().strip()]
+        if self.from_game.isChecked():
+            args += ["--art-from-game"]
+        if self.icon.text().strip():
+            args += ["--icon", self.icon.text().strip()]
+        if self.background.text().strip():
+            args += ["--background", self.background.text().strip()]
+        if self.dev.currentData() != "off":
+            args += ["--dev", self.dev.currentData()]
         self.error = ""
         self.proc = Build(args)
         self.proc.line.connect(self.line)

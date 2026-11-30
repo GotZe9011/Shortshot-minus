@@ -71,6 +71,13 @@ MODELS = {
         },
     },
 }
+# Developer mode: switches added to longshot_env.txt so the game measures itself (docs/DEVELOPER.md). "measure" is light enough to
+# play with; "full" adds the CPU and GPU profiles, which slow the game (each GPU timestamp waits for the GPU). Nothing here changes how
+# the game looks or plays; ps5/tools/perf_report.py reads what they log.
+DEV_ENV = {
+    "measure": {"HOS_FPS_LOG": "1", "RX_VK_SLOW_LOG": "50"},
+    "full": {"HOS_FPS_LOG": "1", "RX_VK_SLOW_LOG": "50", "HOS_THREAD_TIMES": "5", "RX_VK_PASS_TIMING": "1"},
+}
 STEPS = ["Reading the game's program", "Translating it to C", "Compiling for the console", "Linking", "Making the title folder",
          "Listing the game's shaders"]
 
@@ -520,7 +527,48 @@ DEFAULT_ART = os.path.join(os.path.dirname(os.path.abspath(__file__)), "art")
 ART_FILES = ("icon0.png", "pic0.dds", "pic1.dds", "param.json")
 
 
-def title(kit, info, work, elf, native, out, model, art=None):
+def custom_art(app, kit, opts):
+    """--title-name, --icon, --background, --art-from-game: the title's own name and pictures, made now from the player's files (or
+    the game's own, from its .nup) over the stock or --art ones. Needs Pillow and numpy, which the package carries"""
+    title_name, icon, background = (getattr(opts, n, None) for n in ("title_name", "icon", "background"))
+    from_game = getattr(opts, "art_from_game", False)
+    game = getattr(opts, "game", None)
+    if not (title_name or icon or background or from_game):
+        return
+    for tool_dir in (HERE, os.path.join(HERE, "..", "tools")):
+        if os.path.exists(os.path.join(tool_dir, "customize_art.py")):
+            sys.path.insert(0, tool_dir)
+            break
+    else:
+        raise Stop("customize_art.py is not in this builder")
+    try:
+        import customize_art
+    except ImportError as e:
+        raise Stop("the title art needs Pillow and numpy in the builder's Python (%s)" % e)
+    customize_art.NX2_DIR = os.path.join(kit, "src", "nx2")
+    for n, v in (("icon", icon), ("background", background)):
+        if v and not os.path.isfile(v):
+            raise Stop("--%s: %s is not a file" % (n, v))
+    if from_game and not (game and os.path.isfile(game)):
+        raise Stop("--art-from-game needs the game as a .nup file")
+    ns = argparse.Namespace(from_nup=game if from_game else None, image=background, icon=icon, pic0=None, title=title_name)
+    customize_art.make(ns, os.path.join(app, "sce_sys"))
+    say("title art: %s" % ", ".join(x for x in (
+        "name %r" % title_name if title_name else "", "icon " + os.path.basename(icon) if icon else "",
+        "background " + os.path.basename(background) if background else "", "the game's own icon and name" if from_game else "") if x))
+
+
+def dev_files(app, info, model, art, opts):
+    """Developer mode: dev_info.json in the title folder (what this folder is, for the reports made from its logs)"""
+    import datetime
+    d = {"builder_version": open(os.path.join(HERE, "..", "VERSION")).read().strip() if os.path.exists(os.path.join(HERE, "..", "VERSION")) else "dev",
+         "kit": info.get("longshot"), "title_id": info.get("title_id"), "model": model, "dev_mode": getattr(opts, "dev", "off"),
+         "art": os.path.basename(art) if art else None, "built": datetime.datetime.now(datetime.timezone.utc).isoformat(timespec="seconds")}
+    with open(os.path.join(app, "dev_info.json"), "w", encoding="utf-8", newline="\n") as f:
+        f.write(json.dumps(d, indent=2) + "\n")
+
+
+def title(kit, info, work, elf, native, out, model, art=None, opts=None):
     step(5)
     app = os.path.join(out, info["title_id"])
     if os.path.exists(app):
@@ -541,6 +589,7 @@ def title(kit, info, work, elf, native, out, model, art=None):
             if os.path.isfile(os.path.join(art, n)):
                 shutil.copy2(os.path.join(art, n), os.path.join(app, "sce_sys", n))
         say("art: %s (%s)" % (art, ", ".join(n for n in ART_FILES if os.path.isfile(os.path.join(art, n)))))
+    custom_art(app, kit, opts)
     shutil.copy2(os.path.join(work, "lift", "sa", "image", "image.bin"), os.path.join(app, "image.bin"))
     # ---- the console's profile ----
     profile = MODELS[model]
@@ -553,6 +602,13 @@ def title(kit, info, work, elf, native, out, model, art=None):
         f.write("# Longshot on the PS5: the switches of the profile this folder was built for (%s).\n"
                 "# NAME=VALUE lines; a line starting with # is a note.\n" % profile["name"])
         f.write("".join("%s=%s\n" % kv for kv in sorted(profile["env"].items())))
+        dev = getattr(opts, "dev", "off")
+        if dev in DEV_ENV:
+            f.write("# Developer mode (%s): the game measures itself; its logs go to logs/ (ps5/tools/perf_report.py reads them).\n" % dev)
+            f.write("".join("%s=%s\n" % kv for kv in sorted(DEV_ENV[dev].items())))
+    if getattr(opts, "dev", "off") in DEV_ENV:
+        dev_files(app, info, model, art, opts)
+        say("developer mode: %s (%s)" % (opts.dev, ", ".join("%s=%s" % kv for kv in sorted(DEV_ENV[opts.dev].items()))))
     say("profile: %s (attribute3 %#x%s)" % (profile["name"], profile["attribute3"],
                                            "".join("; %s=%s" % kv for kv in sorted(profile["env"].items()))))
     size = sum(os.path.getsize(os.path.join(d, f)) for d, _, fs in os.walk(app) for f in fs)
@@ -589,6 +645,7 @@ def check(a):
     code = ("import sys, os; k = sys.argv[1]; sys.path[:0] = [os.path.join(k, 'nx2'), os.path.join(k, 'third_party', 'a64-kit', 'lift'), "
             "os.path.join(k, 'third_party', 'a64-kit', 'tools')]\n"
             "import numpy, capstone, lz4, zstandard, unicorn\n"
+            "import PIL\n"
             "import a64emit\n"
             "text = a64emit.translate([(0x10000, 0x91000420)])[0][0]\n"
             "assert 'c->x[0]' in text, text\n"
@@ -654,7 +711,7 @@ def build(a):
     gen = lift(kit, work, exefs, a.lift_jobs or lift_processes(a.memory))
     objects = compile_game(kit, info, work, gen, clang, a.jobs or default_jobs(), a.memory)
     elf = link(kit, info, work, objects, lld, nm)
-    app = title(kit, info, work, elf, native, out, a.model, getattr(a, "art", None))
+    app = title(kit, info, work, elf, native, out, a.model, getattr(a, "art", None), a)
     shader_lists(kit, work, a.game, app)
     say("@@done " + app)
     return app
@@ -673,6 +730,14 @@ def main():
                     help="the console the folder is for: base (PS5 and PS5 Slim) or pro (PS5 Pro)")
     ap.add_argument("--art", help="a folder with icon0.png, pic0.dds, pic1.dds and/or param.json (ps5/tools/customize_art.py makes it): "
                     "they replace the title's own icon, backgrounds and name")
+    ap.add_argument("--title-name", help="the name the console shows for the title (default: the art's, or the stock one)")
+    ap.add_argument("--icon", help="a picture for the title's icon (any size: cropped square from the middle)")
+    ap.add_argument("--background", help="a picture for the title's two backgrounds (any size: scaled and cropped to 3840x2160)")
+    ap.add_argument("--art-from-game", action="store_true", help="the game's own icon and name, read from its .nup (the backgrounds are made "
+                    "from the icon unless --background is given)")
+    ap.add_argument("--dev", choices=["off", "measure", "full"], default="off",
+                    help="developer mode: the game measures itself and logs it. measure: fps and slow frames, light; full: also the CPU "
+                    "and GPU profiles, which slow it")
     ap.add_argument("--no-art", action="store_true", help="the title's own icon, backgrounds and name, even where this package carries its own art")
     ap.add_argument("--kit")
     ap.add_argument("--tools")
@@ -689,6 +754,9 @@ def main():
         ap.error("--art: %s is not a folder" % a.art)
     if not a.art and not a.no_art and os.path.isdir(DEFAULT_ART):
         a.art = DEFAULT_ART
+    for n in ("icon", "background"):
+        if getattr(a, n) and not os.path.isfile(getattr(a, n)):
+            ap.error("--%s: %s is not a file" % (n.replace("_", "-"), getattr(a, n)))
     if a.memory and a.memory < MIN_MEMORY_GB:
         ap.error("--memory: %.0f GB at the least" % MIN_MEMORY_GB)
     try:

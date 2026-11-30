@@ -37,6 +37,7 @@ ROOT = os.path.dirname(os.path.dirname(HERE))
 STOCK = os.path.join(ROOT, "ps5", "sce_sys")
 W, H = 3840, 2160
 ICON = 512
+NX2_DIR = None   # (the builder points this at the kit's nx2: there is no ROOT/nx2 in a package)
 WEIGHTS = np.array([0, 4, 9, 13, 17, 21, 26, 30, 34, 38, 43, 47, 51, 55, 60, 64], np.float32)
 
 
@@ -105,7 +106,7 @@ def bc7_mode6(rgb):
 
 def from_nup(path):
     """(name, icon picture) of the game in a .nup, the way the builder reads them (nx2/game_title.py)"""
-    sys.path.insert(0, os.path.join(ROOT, "nx2"))
+    sys.path.insert(0, NX2_DIR or os.path.join(ROOT, "nx2"))
     import game_title
     got = game_title.from_nup(path)
     if not got:
@@ -145,18 +146,20 @@ def write_icon(path, im):
 
 
 def make(args, dest):
+    """the files in dest (a folder, or a title's sce_sys). Any of --from-nup, --image, --icon may be given; with none of them only
+    the name (--title) is written"""
     os.makedirs(dest, exist_ok=True)
     name = icon_pic = None
     if args.from_nup:
         name, icon_pic = from_nup(args.from_nup)
     main = Image.open(args.image) if args.image else None
-    if main is None and icon_pic is None:
-        sys.exit("the .nup has no icon to make the backgrounds from: use --image")
-    background = main if main is not None else card(icon_pic)
     icon = Image.open(args.icon) if args.icon else (icon_pic if icon_pic is not None else main)
-    write_icon(os.path.join(dest, "icon0.png"), icon)
-    write_dds(os.path.join(dest, "pic1.dds"), background)
-    write_dds(os.path.join(dest, "pic0.dds"), Image.open(args.pic0) if args.pic0 else background)
+    if icon is not None:
+        # (the backgrounds: your picture, else a card made from the icon)
+        background = main if main is not None else card(icon)
+        write_icon(os.path.join(dest, "icon0.png"), icon)
+        write_dds(os.path.join(dest, "pic1.dds"), background)
+        write_dds(os.path.join(dest, "pic0.dds"), Image.open(args.pic0) if args.pic0 else background)
     title = args.title or name
     if title:
         src = os.path.join(dest, "param.json")
@@ -183,8 +186,8 @@ def main():
     g.add_argument("--out", help="a folder to put the files in, for the builder's --art")
     g.add_argument("--apply", help="a title folder already built: its sce_sys is changed in place")
     a = ap.parse_args()
-    if not a.image and not a.from_nup:
-        ap.error("--image or --from-nup is needed")
+    if not (a.image or a.from_nup or a.icon or a.title):
+        ap.error("--image, --icon, --from-nup or --title is needed")
     if a.apply:
         sce = os.path.join(a.apply, "sce_sys")
         if not os.path.isfile(os.path.join(sce, "param.json")):
